@@ -1,4 +1,5 @@
 ﻿# CrestEarn
+Generational Project
 
 CrestEarn uses a React/Vite frontend in the project root and an Express API in the `backend/` npm workspace. The frontend sends relative `/api` requests; Vite proxies those requests to the local API on port 3001.
 
@@ -38,7 +39,7 @@ Backend-only commands can also be run with `npm run <command> --workspace backen
 
 The repository is configured for Vercel: Vite serves the frontend, and the Express app is exposed as a catch-all function under `/api`. The function is placed in Frankfurt (`fra1`) near the Supabase database.
 
-1. Import `FredrickOketcho/CrestEarn` into Vercel and select the `publish` branch.
+1. Import `FredrickOketcho/CrestEarn` into Vercel and select the `main` branch.
 2. Keep the project root as the Root Directory. Vercel uses the Vite build command and publishes `dist/`.
 3. Add `DATABASE_URL` as a Vercel environment variable for Production. Add `SUPPORT_PHONE` if support-account access is needed. Never commit these values.
 4. Deploy. Vercel will provide the public `vercel.app` URL. Check `/api/health` on that URL to confirm the function can reach Supabase.
