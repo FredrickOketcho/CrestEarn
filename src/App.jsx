@@ -481,7 +481,7 @@ function App() {
     }
   }
 
-  const hotProducts = projects
+  const hotProducts = [...projects].sort((first, second) => first.price - second.price)
   const referralLink = userReferralCode
     ? `${globalThis.location?.origin ?? ''}/?ref=${encodeURIComponent(userReferralCode)}`
     : ''
