@@ -636,13 +636,22 @@ button {
   margin-top: 20px;
 }
 
-.hot-products > h2 {
-  margin: 0 0 17px;
+.hot-products-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 17px;
+}
+
+.hot-products-heading h2 {
+  margin: 0;
   font-size: 20px;
 }
 
 .hot-product-list {
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 15px;
 }
 
@@ -1502,6 +1511,10 @@ button {
 }
 
 @media (max-width: 760px) {
+  .hot-product-list {
+    grid-template-columns: 1fr;
+  }
+
   .auth-page {
     display: flex;
     flex-direction: column;

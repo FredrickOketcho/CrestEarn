@@ -481,8 +481,7 @@ function App() {
     }
   }
 
-  const featuredProjects = projects.filter(project => project.featured)
-  const hotProducts = projects.filter(project => !project.featured)
+  const hotProducts = projects
   const referralLink = userReferralCode
     ? `${globalThis.location?.origin ?? ''}/?ref=${encodeURIComponent(userReferralCode)}`
     : ''
@@ -959,60 +958,11 @@ function App() {
               </ul>
             </section>
 
-            <section className="featured-projects">
-              <header className="featured-heading">
-                <div>
-                  <span className="featured-eyebrow">FEATURED PROJECTS</span>
-                  <h2>Popular investment projects</h2>
-                </div>
-                <span className="featured-count">{featuredProjects.length} projects</span>
-              </header>
-              <p className="featured-intro">Explore agricultural projects available on CrestEarn.</p>
-              <div className="featured-grid">
-                {featuredProjects.map(project => (
-                  <article className="featured-card" key={project.id}>
-                    <div className="featured-image">
-                      {projectImages[project.imageKey]
-                        ? <img src={projectImages[project.imageKey]} alt={project.name} />
-                        : <div className="project-image-missing">{project.name}</div>}
-                      <span className={`featured-term ${project.durationDays ? '' : 'term-pending'}`}>
-                        {project.durationDays ? `${project.durationDays} day term` : 'Terms pending'}
-                      </span>
-                    </div>
-                    <div className="featured-details">
-                      <h3>{project.name}</h3>
-                      <div className="featured-entry-price">
-                        <span>Entry price</span>
-                        <strong className="featured-price">UGX {formatMoney(project.price)}</strong>
-                        <span className="featured-rate">{formatYieldRate(project.dailyYieldBps)} daily rate</span>
-                      </div>
-                      <div className="featured-metric">
-                        <span>Indicative daily estimate</span>
-                        <strong>UGX {formatMoney(dailyYield(project))}</strong>
-                      </div>
-                      <button
-                        disabled={!project.durationDays || Boolean(submittingProjectId)}
-                        onClick={() => handleInvest(project)}
-                        title={project.durationDays ? undefined : 'A project duration must be confirmed before requests can be opened.'}
-                      >
-                        {!project.durationDays
-                          ? 'Coming soon'
-                          : submittingProjectId === project.id ? 'Submitting...' : 'View project'}
-                      </button>
-                    </div>
-                  </article>
-                ))}
-              </div>
-              <p className="featured-disclaimer">Daily estimates use the configured project rate and are illustrative only. They are not guaranteed returns or available payouts.</p>
-              {projectsLoading && <p className="project-status">Loading projects...</p>}
-              {projectsError && <p className="project-status error" role="alert">{projectsError}</p>}
-              {!projectsLoading && !projectsError && featuredProjects.length === 0 && (
-                <p className="project-status">No featured projects are available.</p>
-              )}
-            </section>
-
             <section className="hot-products">
-              <h2>Hot Products</h2>
+              <header className="hot-products-heading">
+                <h2>Hot Products</h2>
+                <span className="featured-count">{hotProducts.length} products</span>
+              </header>
               <div className="hot-product-list">
                 {hotProducts.map(product => {
                   const images = projectImageGroups[product.imageKey]
@@ -1023,7 +973,9 @@ function App() {
                       {images.length > 0
                         ? images.map((image, index) => <img key={`${product.id}-${index}`} src={image} alt="" />)
                         : <div className="project-image-missing">{product.name}</div>}
-                      <span className="days-badge">Days: {product.durationDays ?? '—'}</span>
+                      <span className="days-badge">
+                        {product.durationDays ? `Days: ${product.durationDays}` : 'Terms pending'}
+                      </span>
                     </div>
                     <div className="hot-product-details">
                       <h3>{product.name}</h3>
@@ -1048,10 +1000,13 @@ function App() {
                           <strong>{formatMoney(product.price)}</strong>
                         </div>
                         <button
-                          disabled={Boolean(submittingProjectId)}
+                          disabled={!product.durationDays || Boolean(submittingProjectId)}
                           onClick={() => handleInvest(product)}
+                          title={product.durationDays ? undefined : 'A project duration must be confirmed before requests can be opened.'}
                         >
-                          {submittingProjectId === product.id ? 'Submitting...' : 'Invest'}
+                          {!product.durationDays
+                            ? 'Coming soon'
+                            : submittingProjectId === product.id ? 'Submitting...' : 'Invest'}
                         </button>
                       </div>
                     </div>
