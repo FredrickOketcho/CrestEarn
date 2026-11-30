@@ -674,6 +674,18 @@ button {
   object-fit: cover;
 }
 
+.crop-image-multiple {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.crop-image-multiple img {
+  position: static;
+  min-width: 0;
+  height: 100%;
+}
+
 .days-badge {
   position: absolute;
   top: 4px;

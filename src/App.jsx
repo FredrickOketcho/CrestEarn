@@ -7,17 +7,33 @@ import greenBeansImage from './assets/crops/green-beans.jpg'
 import tobaccoImage from './assets/crops/tobacco.jpg'
 import chiliImage from './assets/crops/chili.jpg'
 import vanillaImage from './assets/crops/vanilla.jpeg'
+import arabicaCoffeeImage from './assets/crops/arabica-coffee.jpeg'
+import saffronImage from './assets/crops/saffron.jpeg'
+import organicDriedFruitsImage from './assets/crops/organic-dried-fruits.jpeg'
+import macadamiaNutsImage from './assets/crops/macadamia-nuts.jpeg'
+import cocoaBeansImage from './assets/crops/cocoa-beans.jpeg'
+import cardamomImage from './assets/crops/cardamom.jpeg'
 import supportAvatar from './assets/crops/support-avatar.jpg'
 import tropicalHeaderImage from './assets/crops/tropical-header.jpg'
 
 const projectImages = {
-  cotton: cottonImage,
-  sesame: sesameImage,
-  matooke: matookeImage,
-  'green-beans': greenBeansImage,
-  tobacco: tobaccoImage,
-  chili: chiliImage,
+  cotton: vanillaImage,
+  sesame: arabicaCoffeeImage,
+  matooke: saffronImage,
+  'green-beans': organicDriedFruitsImage,
+  tobacco: macadamiaNutsImage,
+  chili: cocoaBeansImage,
   vanilla: vanillaImage,
+  'arabica-coffee': arabicaCoffeeImage,
+  saffron: saffronImage,
+  'organic-dried-fruits': organicDriedFruitsImage,
+  'macadamia-nuts': macadamiaNutsImage,
+  'cocoa-beans': cocoaBeansImage,
+  cardamom: cardamomImage,
+}
+
+const projectImageGroups = {
+  chili: [cocoaBeansImage, cardamomImage],
 }
 
 const navigationItems = [
@@ -998,11 +1014,14 @@ function App() {
             <section className="hot-products">
               <h2>Hot Products</h2>
               <div className="hot-product-list">
-                {hotProducts.map(product => (
+                {hotProducts.map(product => {
+                  const images = projectImageGroups[product.imageKey]
+                    ?? (projectImages[product.imageKey] ? [projectImages[product.imageKey]] : [])
+                  return (
                   <article className="hot-product-card" key={product.name}>
-                    <div className="crop-image">
-                      {projectImages[product.imageKey]
-                        ? <img src={projectImages[product.imageKey]} alt="" />
+                    <div className={`crop-image ${images.length > 1 ? 'crop-image-multiple' : ''}`}>
+                      {images.length > 0
+                        ? images.map((image, index) => <img key={`${product.id}-${index}`} src={image} alt="" />)
                         : <div className="project-image-missing">{product.name}</div>}
                       <span className="days-badge">Days: {product.durationDays ?? '—'}</span>
                     </div>
@@ -1037,7 +1056,8 @@ function App() {
                       </div>
                     </div>
                   </article>
-                ))}
+                  )
+                })}
                 {projectsLoading && <p className="project-status">Loading projects...</p>}
                 {projectsError && <p className="project-status error" role="alert">{projectsError}</p>}
                 {!projectsLoading && !projectsError && hotProducts.length === 0 && (
