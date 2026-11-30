@@ -6,6 +6,7 @@ import matookeImage from './assets/crops/matooke.jpg'
 import greenBeansImage from './assets/crops/green-beans.jpg'
 import tobaccoImage from './assets/crops/tobacco.jpg'
 import chiliImage from './assets/crops/chili.jpg'
+import vanillaImage from './assets/crops/vanilla.jpeg'
 import supportAvatar from './assets/crops/support-avatar.jpg'
 import tropicalHeaderImage from './assets/crops/tropical-header.jpg'
 
@@ -16,6 +17,7 @@ const projectImages = {
   'green-beans': greenBeansImage,
   tobacco: tobaccoImage,
   chili: chiliImage,
+  vanilla: vanillaImage,
 }
 
 const navigationItems = [
