@@ -963,6 +963,9 @@ function App() {
                 <h2>Hot Products</h2>
                 <span className="featured-count">{hotProducts.length} products</span>
               </header>
+              <p className="hot-products-disclaimer">
+                Daily estimates use the configured project rate and are illustrative only. They are not guaranteed returns or available payouts.
+              </p>
               <div className="hot-product-list">
                 {hotProducts.map(product => {
                   const images = projectImageGroups[product.imageKey]
