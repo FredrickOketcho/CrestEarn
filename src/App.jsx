@@ -25,15 +25,15 @@ const projectImages = {
   chili: cocoaBeansImage,
   vanilla: vanillaImage,
   'arabica-coffee': arabicaCoffeeImage,
-  saffron: saffronImage,
+  'saffron-cardamom': saffronImage,
   'organic-dried-fruits': organicDriedFruitsImage,
   'macadamia-nuts': macadamiaNutsImage,
   'cocoa-beans': cocoaBeansImage,
-  cardamom: cardamomImage,
 }
 
 const projectImageGroups = {
-  chili: [cocoaBeansImage, cardamomImage],
+  matooke: [saffronImage, cardamomImage],
+  'saffron-cardamom': [saffronImage, cardamomImage],
 }
 
 const navigationItems = [
