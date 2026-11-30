@@ -71,6 +71,7 @@ const profileItems = [
 ]
 
 const formatMoney = amount => amount.toLocaleString('en-US')
+const formatYieldRate = basisPoints => `${(basisPoints / 100).toLocaleString('en-US')}%`
 const dailyYield = project => Math.floor(project.price * project.dailyYieldBps / 10000)
 const totalProjectYield = project => (
   project.durationDays === null ? null : dailyYield(project) * project.durationDays
@@ -965,9 +966,7 @@ function App() {
                       <div className="featured-entry-price">
                         <span>Entry price</span>
                         <strong className="featured-price">UGX {formatMoney(project.price)}</strong>
-                        {project.previousPrice !== null && (
-                          <del>UGX {formatMoney(project.previousPrice)}</del>
-                        )}
+                        <span className="featured-rate">{formatYieldRate(project.dailyYieldBps)} daily rate</span>
                       </div>
                       <div className="featured-metric">
                         <span>Indicative daily estimate</span>
@@ -1007,6 +1006,7 @@ function App() {
                     </div>
                     <div className="hot-product-details">
                       <h3>{product.name}</h3>
+                      <span className="hot-product-rate">{formatYieldRate(product.dailyYieldBps)} daily rate</span>
                       <div className="income-grid">
                         <div>
                           <span>Total income</span>

@@ -557,10 +557,21 @@ button {
   font-size: 10px;
 }
 
-.featured-entry-price del {
-  grid-column: 2;
-  color: #8996a5;
+.featured-rate,
+.hot-product-rate {
+  width: fit-content;
+  padding: 4px 8px;
+  border-radius: 999px;
+  color: #17635d;
+  background: #e5f5ef;
   font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.featured-rate {
+  grid-column: 1 / -1;
+  justify-self: end;
 }
 
 .featured-price {
@@ -688,6 +699,10 @@ button {
   margin: 0;
   font-size: 19px;
   line-height: 1.15;
+}
+
+.hot-product-rate {
+  margin-top: 6px;
 }
 
 .income-grid {
