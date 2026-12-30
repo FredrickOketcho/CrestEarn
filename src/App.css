@@ -1794,6 +1794,37 @@ button {
   font-size: 11px;
 }
 
+.chat-whatsapp-link {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 10px;
+  border-radius: 9px;
+  color: #ffffff;
+  background: #168a54;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.chat-whatsapp-link:hover {
+  background: #117447;
+}
+
+.chat-whatsapp-link:focus-visible {
+  outline: 3px solid rgba(22, 138, 84, 0.3);
+  outline-offset: 2px;
+}
+
+.chat-whatsapp-link svg {
+  width: 17px;
+  height: 17px;
+}
+
 .chat-error {
   margin: 0;
   padding: 8px 14px;
