@@ -93,6 +93,8 @@ const profileItems = [
 const formatMoney = amount => amount.toLocaleString('en-US')
 const formatYieldRate = basisPoints => `${(basisPoints / 100).toLocaleString('en-US')}%`
 const dailyYield = project => Math.floor(project.price * project.dailyYieldBps / 10000)
+const MIN_RECHARGE_UGX = 1000
+const MAX_RECHARGE_UGX = 2000000
 const totalProjectYield = project => (
   project.durationDays === null ? null : dailyYield(project) * project.durationDays
 )
@@ -122,6 +124,7 @@ function PasswordVisibilityIcon({ visible }) {
 }
 
 function App() {
+  const isPaymentReturn = new URLSearchParams(globalThis.location?.search ?? '').get('payment') === 'return'
   const [authMode, setAuthMode] = useState(() => (
     new URLSearchParams(globalThis.location?.search ?? '').has('ref') ? 'register' : 'login'
   ))
@@ -151,7 +154,7 @@ function App() {
   const [investmentError, setInvestmentError] = useState('')
   const [submittingProjectId, setSubmittingProjectId] = useState('')
   const investmentRequestKeys = useRef(new Map())
-  const [activePage, setActivePage] = useState('Home')
+  const [activePage, setActivePage] = useState(() => isPaymentReturn ? 'Wallet' : 'Home')
   const [activeEarnStep, setActiveEarnStep] = useState('Earn Now')
   const [chatMessages, setChatMessages] = useState([])
   const [chatDraft, setChatDraft] = useState('')
@@ -166,7 +169,16 @@ function App() {
   const [supportError, setSupportError] = useState('')
   const [isSendingSupportReply, setIsSendingSupportReply] = useState(false)
   const [supportRevision, setSupportRevision] = useState(0)
-  const [walletNotice, setWalletNotice] = useState('')
+  const [walletNotice, setWalletNotice] = useState(() => (
+    isPaymentReturn
+      ? 'Payment returned to CrestEarn. Your balance updates after Pesapal confirms the recharge.'
+      : ''
+  ))
+  const [isRechargeDialogOpen, setIsRechargeDialogOpen] = useState(false)
+  const [rechargeAmount, setRechargeAmount] = useState('10000')
+  const [rechargeError, setRechargeError] = useState('')
+  const [isSubmittingRecharge, setIsSubmittingRecharge] = useState(false)
+  const rechargeRequestKey = useRef('')
   const [walletBalanceUgx, setWalletBalanceUgx] = useState('0')
   const [walletTransactions, setWalletTransactions] = useState([])
   const [walletLoading, setWalletLoading] = useState(false)
@@ -446,7 +458,7 @@ function App() {
       setProjects([])
       setProjectsLoaded(false)
       setProjectsError('')
-      setActivePage('Home')
+      setActivePage(isPaymentReturn ? 'Wallet' : 'Home')
       setIsAuthenticated(true)
     } catch (error) {
       setAuthError(error instanceof TypeError
@@ -497,6 +509,62 @@ function App() {
       setReferralNotice('Referral link copied. Share it with a friend.')
     } catch {
       setReferralNotice('Could not copy the referral link. Please try again.')
+    }
+  }
+
+  const handleRecharge = async event => {
+    event.preventDefault()
+    if (isSubmittingRecharge) return
+
+    const amount = Number(rechargeAmount)
+    if (!Number.isSafeInteger(amount) || amount < MIN_RECHARGE_UGX || amount > MAX_RECHARGE_UGX) {
+      setRechargeError('Enter a whole-number amount from UGX 1,000 to UGX 2,000,000.')
+      return
+    }
+
+    setRechargeError('')
+    setIsSubmittingRecharge(true)
+    try {
+      if (!globalThis.crypto?.randomUUID) {
+        throw new Error('Secure payment requests are not available in this browser.')
+      }
+      if (!rechargeRequestKey.current) {
+        rechargeRequestKey.current = globalThis.crypto.randomUUID()
+      }
+
+      const response = await fetch('/api/recharge', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': rechargeRequestKey.current,
+        },
+        body: JSON.stringify({ amount }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || 'Unable to start your recharge.')
+      if (typeof result.redirectUrl !== 'string') {
+        throw new Error('Pesapal did not return a checkout link.')
+      }
+
+      let checkoutUrl
+      try {
+        checkoutUrl = new URL(result.redirectUrl)
+      } catch {
+        throw new Error('Pesapal returned an invalid checkout link.')
+      }
+      if (
+        checkoutUrl.protocol !== 'https:'
+        || !['cybqa.pesapal.com', 'pay.pesapal.com'].includes(checkoutUrl.hostname)
+      ) {
+        throw new Error('Pesapal returned an invalid checkout link.')
+      }
+      rechargeRequestKey.current = ''
+      globalThis.location.assign(checkoutUrl.toString())
+    } catch (error) {
+      setRechargeError(error instanceof TypeError
+        ? 'Unable to connect to CrestEarn. Please try again.'
+        : error.message)
+      setIsSubmittingRecharge(false)
     }
   }
 
@@ -872,6 +940,8 @@ function App() {
                 setWalletLoading(true)
                 setWalletError('')
                 setWalletRevision(revision => revision + 1)
+                setRechargeError('')
+                setIsRechargeDialogOpen(true)
                 setActivePage('Wallet')
               }}>
                 Recharge
@@ -1256,7 +1326,13 @@ function App() {
                 <button className="withdrawal-button" onClick={() => setWalletNotice('Withdrawal is not connected yet.')}>
                   Withdrawal
                 </button>
-                <button className="recharge-button" onClick={() => setWalletNotice('Recharge is not connected yet.')}>
+                <button
+                  className="recharge-button"
+                  onClick={() => {
+                    setRechargeError('')
+                    setIsRechargeDialogOpen(true)
+                  }}
+                >
                   Recharge
                 </button>
               </div>
@@ -1284,7 +1360,7 @@ function App() {
                 <p className="wallet-empty">Loading wallet transactions...</p>
               ) : !walletError && walletTransactions.length === 0 ? (
                 <p className="wallet-empty">
-                  No transactions yet. Deposits, withdrawals, and yield credits are not connected.
+                  No transactions yet. Withdrawals and yield payouts are not connected.
                 </p>
               ) : (
                 <div className="wallet-transaction-list">
@@ -1314,6 +1390,62 @@ function App() {
               )}
             </section>
             {walletNotice && <p className="wallet-notice" role="status">{walletNotice}</p>}
+
+            {isRechargeDialogOpen && (
+              <div
+                className="profile-dialog-backdrop"
+                role="presentation"
+                onClick={() => {
+                  if (!isSubmittingRecharge) setIsRechargeDialogOpen(false)
+                }}
+              >
+                <section
+                  className="profile-dialog recharge-dialog"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="recharge-dialog-title"
+                  onClick={event => event.stopPropagation()}
+                >
+                  <h2 id="recharge-dialog-title">Recharge wallet</h2>
+                  <p>Pay securely with Pesapal. Your balance updates after payment is confirmed.</p>
+                  <form className="profile-password-form" onSubmit={handleRecharge}>
+                    <label htmlFor="recharge-amount">Amount (UGX)</label>
+                    <input
+                      id="recharge-amount"
+                      type="number"
+                      inputMode="numeric"
+                      min={MIN_RECHARGE_UGX}
+                      max={MAX_RECHARGE_UGX}
+                      step="1"
+                      required
+                      disabled={isSubmittingRecharge}
+                      value={rechargeAmount}
+                      onChange={event => {
+                        setRechargeAmount(event.target.value)
+                        rechargeRequestKey.current = ''
+                      }}
+                    />
+                    <span className="recharge-amount-hint">
+                      Minimum UGX 1,000; maximum UGX 2,000,000.
+                    </span>
+                    {rechargeError && <p className="profile-dialog-error" role="alert">{rechargeError}</p>}
+                    <div className="profile-dialog-actions">
+                      <button
+                        type="button"
+                        className="profile-dialog-secondary"
+                        disabled={isSubmittingRecharge}
+                        onClick={() => setIsRechargeDialogOpen(false)}
+                      >
+                        Cancel
+                      </button>
+                      <button type="submit" disabled={isSubmittingRecharge}>
+                        {isSubmittingRecharge ? 'Connecting to Pesapal...' : 'Continue to payment'}
+                      </button>
+                    </div>
+                  </form>
+                </section>
+              </div>
+            )}
 
             <section className="bank-card">
               <div className="bank-card-art" aria-hidden="true">💳</div>

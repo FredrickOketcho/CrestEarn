@@ -12,6 +12,7 @@ import {
   validateRegistration,
   verifyPassword,
 } from './security.js'
+import { createPesapalClient } from './pesapal.js'
 
 const SESSION_COOKIE = 'crestearn_session'
 const SESSION_DURATION_SECONDS = 7 * 24 * 60 * 60
@@ -119,7 +120,7 @@ async function createSession(database, userId) {
   return token
 }
 
-export function createApp(database = pool) {
+export function createApp(database = pool, paymentProvider = createPesapalClient(), environment = process.env) {
   const app = express()
   const authenticate = createAuthentication(database)
   const authRateLimit = rateLimit({
@@ -137,6 +138,13 @@ export function createApp(database = pool) {
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'Please wait a few minutes before sending more messages.' },
+  })
+  const rechargeRateLimit = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 6,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many recharge attempts. Please wait and try again.' },
   })
 
   app.disable('x-powered-by')
@@ -185,6 +193,340 @@ export function createApp(database = pool) {
     )
     response.json({ investments: result.rows.map(toPublicInvestment) })
   })
+
+  app.post('/api/recharge', authenticate, rechargeRateLimit, async (request, response) => {
+    const amount = request.body?.amount
+    const idempotencyKey = request.get('Idempotency-Key') || ''
+    if (!Number.isSafeInteger(amount) || amount < 1000 || amount > 2000000) {
+      return response.status(400).json({ error: 'Enter a whole-number recharge amount from UGX 1,000 to UGX 2,000,000.' })
+    }
+    if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(idempotencyKey)) {
+      return response.status(400).json({ error: 'A valid Idempotency-Key header is required.' })
+    }
+
+    let callbackUrl
+    let callback
+    try {
+      paymentProvider.assertConfigured()
+      if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(environment.PESAPAL_IPN_ID || '')) {
+        throw new Error('Pesapal IPN ID is not configured.')
+      }
+      callbackUrl = new URL(environment.PESAPAL_CALLBACK_URL)
+      if (callbackUrl.protocol !== 'https:') {
+        throw new Error('Pesapal callback URL must use HTTPS.')
+      }
+      callback = callbackUrl.toString()
+    } catch {
+      return response.status(503).json({ error: 'Pesapal is not configured yet. Contact support or try again later.' })
+    }
+
+    const client = await database.connect()
+    let order
+    let created = false
+    try {
+      await client.query('BEGIN')
+      const existing = await client.query(
+        `SELECT merchant_reference, order_tracking_id, wallet_entry_id,
+                amount_ugx, status
+         FROM pesapal_payment_orders
+         WHERE user_id = $1 AND idempotency_key = $2
+         FOR UPDATE`,
+        [request.currentUser.id, idempotencyKey],
+      )
+
+      if (existing.rowCount > 0) {
+        order = existing.rows[0]
+        if (Number(order.amount_ugx) !== amount) {
+          await client.query('ROLLBACK')
+          return response.status(409).json({ error: 'This request key was already used for a different amount.' })
+        }
+        if (order.status !== 'pending') {
+          await client.query('ROLLBACK')
+          return response.status(409).json({ error: 'This recharge request has already been settled.' })
+        }
+      } else {
+        const walletEntryId = randomUUID()
+        const merchantReference = `CE-${randomUUID()}`
+        const walletEntry = await client.query(
+          `INSERT INTO wallet_ledger (
+             id, user_id, transaction_type, amount_ugx, status, idempotency_key
+           )
+           VALUES ($1, $2, 'deposit', $3, 'pending', $4)
+           ON CONFLICT (user_id, idempotency_key) DO NOTHING
+           RETURNING id`,
+          [walletEntryId, request.currentUser.id, amount, `pesapal:${idempotencyKey}`],
+        )
+        if (walletEntry.rowCount === 0) {
+          const concurrent = await client.query(
+            `SELECT merchant_reference, order_tracking_id, wallet_entry_id,
+                    amount_ugx, status
+             FROM pesapal_payment_orders
+             WHERE user_id = $1 AND idempotency_key = $2
+             FOR UPDATE`,
+            [request.currentUser.id, idempotencyKey],
+          )
+          if (concurrent.rowCount === 0) {
+            throw new Error('Unable to resolve the existing recharge request.')
+          }
+          order = concurrent.rows[0]
+          if (Number(order.amount_ugx) !== amount) {
+            await client.query('ROLLBACK')
+            return response.status(409).json({ error: 'This request key was already used for a different amount.' })
+          }
+          if (order.status !== 'pending') {
+            await client.query('ROLLBACK')
+            return response.status(409).json({ error: 'This recharge request has already been settled.' })
+          }
+        } else {
+          await client.query(
+            `INSERT INTO pesapal_payment_orders (
+               id, merchant_reference, user_id, wallet_entry_id,
+               idempotency_key, amount_ugx
+             )
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+            [
+              randomUUID(),
+              merchantReference,
+              request.currentUser.id,
+              walletEntryId,
+              idempotencyKey,
+              amount,
+            ],
+          )
+          order = {
+            merchant_reference: merchantReference,
+            order_tracking_id: null,
+            wallet_entry_id: walletEntryId,
+            amount_ugx: String(amount),
+            status: 'pending',
+          }
+          created = true
+        }
+      }
+      await client.query('COMMIT')
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally {
+      client.release()
+    }
+
+    const fullName = request.currentUser.full_name.trim().split(/\s+/)
+    const firstName = fullName.shift() || 'CrestEarn'
+    const lastName = fullName.join(' ') || 'Member'
+    const billingAddress = {
+      phone_number: request.currentUser.phone.replace(/\D/g, ''),
+      country_code: 'UG',
+      first_name: firstName,
+      last_name: lastName,
+    }
+    if (request.currentUser.email) billingAddress.email_address = request.currentUser.email
+
+    let providerOrder
+    try {
+      providerOrder = await paymentProvider.submitOrder({
+        id: order.merchant_reference,
+        currency: 'UGX',
+        amount,
+        description: 'CrestEarn wallet recharge',
+        callback_url: callback,
+        notification_id: environment.PESAPAL_IPN_ID,
+        billing_address: billingAddress,
+      })
+    } catch (error) {
+      console.error('Pesapal checkout request failed:', error.message)
+      return response.status(error.code === 'PESAPAL_NOT_CONFIGURED' ? 503 : 502).json({
+        error: error.code === 'PESAPAL_NOT_CONFIGURED'
+          ? 'Pesapal is not configured yet. Contact support or try again later.'
+          : 'Unable to start the payment. Please retry the recharge.',
+      })
+    }
+
+    const expectedHost = environment.PESAPAL_MODE === 'live'
+      ? 'pay.pesapal.com'
+      : 'cybqa.pesapal.com'
+    let redirectUrl
+    try {
+      redirectUrl = new URL(providerOrder.redirect_url)
+    } catch {
+      return response.status(502).json({ error: 'Pesapal returned an invalid checkout link.' })
+    }
+    if (
+      providerOrder.merchant_reference !== order.merchant_reference
+      || typeof providerOrder.order_tracking_id !== 'string'
+      || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(providerOrder.order_tracking_id)
+      || redirectUrl.protocol !== 'https:'
+      || redirectUrl.hostname !== expectedHost
+    ) {
+      return response.status(502).json({ error: 'Pesapal returned invalid payment details.' })
+    }
+
+    const saveClient = await database.connect()
+    try {
+      await saveClient.query('BEGIN')
+      const savedOrder = await saveClient.query(
+        `UPDATE pesapal_payment_orders
+         SET order_tracking_id = $1, updated_at = now()
+         WHERE merchant_reference = $2
+           AND (order_tracking_id IS NULL OR order_tracking_id = $1)
+         RETURNING id`,
+        [providerOrder.order_tracking_id, order.merchant_reference],
+      )
+      if (savedOrder.rowCount === 0) {
+        throw new Error('Pesapal tracking ID did not match the stored order.')
+      }
+      await saveClient.query(
+        `UPDATE wallet_ledger
+         SET external_reference = $1
+         WHERE id = $2 AND user_id = $3`,
+        [providerOrder.order_tracking_id, order.wallet_entry_id, request.currentUser.id],
+      )
+      await saveClient.query('COMMIT')
+    } catch (error) {
+      await saveClient.query('ROLLBACK')
+      console.error('Pesapal order could not be saved:', error.message)
+      return response.status(502).json({ error: 'Unable to save the payment request. Please retry.' })
+    } finally {
+      saveClient.release()
+    }
+
+    return response.status(created ? 201 : 200).json({
+      redirectUrl: redirectUrl.toString(),
+    })
+  })
+
+  const handlePesapalIpn = async (request, response) => {
+    const notification = request.method === 'GET' ? request.query : request.body
+    const orderTrackingId = notification?.OrderTrackingId
+    const merchantReference = notification?.OrderMerchantReference
+    const notificationType = notification?.OrderNotificationType
+    if (
+      typeof orderTrackingId !== 'string'
+      || typeof merchantReference !== 'string'
+      || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(orderTrackingId)
+      || !/^CE-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(merchantReference)
+    ) {
+      return response.status(400).json({ error: 'Invalid Pesapal notification.' })
+    }
+
+    let configured
+    try {
+      paymentProvider.assertConfigured()
+      configured = true
+    } catch {
+      configured = false
+    }
+    if (!configured) {
+      return response.status(503).json({ error: 'Pesapal payment verification is not configured.' })
+    }
+
+    const orderResult = await database.query(
+      `SELECT id, merchant_reference, order_tracking_id, user_id,
+              wallet_entry_id, amount_ugx, status
+       FROM pesapal_payment_orders
+       WHERE merchant_reference = $1 AND order_tracking_id = $2`,
+      [merchantReference, orderTrackingId],
+    )
+    if (orderResult.rowCount === 0) {
+      return response.status(404).json({ error: 'Pesapal order was not found.' })
+    }
+    const order = orderResult.rows[0]
+
+    let paymentStatus
+    try {
+      paymentStatus = await paymentProvider.getTransactionStatus(orderTrackingId)
+    } catch (error) {
+      console.error('Pesapal payment verification failed:', error.message)
+      return response.status(502).json({
+        orderNotificationType: notificationType,
+        orderTrackingId,
+        orderMerchantReference: merchantReference,
+        status: 500,
+      })
+    }
+
+    if (
+      paymentStatus.order_tracking_id !== orderTrackingId
+      || paymentStatus.merchant_reference !== merchantReference
+      || paymentStatus.currency !== 'UGX'
+      || Number(paymentStatus.amount) !== Number(order.amount_ugx)
+      || ![0, 1, 2, 3].includes(paymentStatus.status_code)
+    ) {
+      console.error('Pesapal payment details did not match the stored order.')
+      return response.status(409).json({ error: 'Pesapal payment details did not match the stored order.' })
+    }
+
+    if (paymentStatus.status_code !== 0) {
+      const updateClient = await database.connect()
+      try {
+        await updateClient.query('BEGIN')
+        const lockedOrder = await updateClient.query(
+          `SELECT status, wallet_entry_id, user_id
+           FROM pesapal_payment_orders
+           WHERE id = $1
+           FOR UPDATE`,
+          [order.id],
+        )
+        if (lockedOrder.rowCount === 0) throw new Error('Pesapal order disappeared during processing.')
+        const currentOrder = lockedOrder.rows[0]
+        if (paymentStatus.status_code === 1 && currentOrder.status !== 'reversed') {
+          await updateClient.query(
+            `UPDATE wallet_ledger
+             SET status = 'posted', external_reference = $1
+             WHERE id = $2 AND user_id = $3 AND status IN ('pending', 'failed')`,
+            [paymentStatus.confirmation_code || orderTrackingId, currentOrder.wallet_entry_id, currentOrder.user_id],
+          )
+          await updateClient.query(
+            `UPDATE pesapal_payment_orders
+             SET status = 'completed', confirmation_code = $1,
+                 payment_method = $2, updated_at = now()
+             WHERE id = $3`,
+            [paymentStatus.confirmation_code || null, paymentStatus.payment_method || null, order.id],
+          )
+        } else if (paymentStatus.status_code === 2 && currentOrder.status === 'pending') {
+          await updateClient.query(
+            `UPDATE wallet_ledger SET status = 'failed'
+             WHERE id = $1 AND user_id = $2 AND status = 'pending'`,
+            [currentOrder.wallet_entry_id, currentOrder.user_id],
+          )
+          await updateClient.query(
+            `UPDATE pesapal_payment_orders
+             SET status = 'failed', updated_at = now()
+             WHERE id = $1`,
+            [order.id],
+          )
+        } else if (paymentStatus.status_code === 3 && currentOrder.status !== 'reversed') {
+          await updateClient.query(
+            `UPDATE wallet_ledger SET status = 'reversed'
+             WHERE id = $1 AND user_id = $2 AND status <> 'reversed'`,
+            [currentOrder.wallet_entry_id, currentOrder.user_id],
+          )
+          await updateClient.query(
+            `UPDATE pesapal_payment_orders
+             SET status = 'reversed', updated_at = now()
+             WHERE id = $1`,
+            [order.id],
+          )
+        }
+        await updateClient.query('COMMIT')
+      } catch (error) {
+        await updateClient.query('ROLLBACK')
+        throw error
+      } finally {
+        updateClient.release()
+      }
+    }
+
+    return response.json({
+      orderNotificationType: notificationType,
+      orderTrackingId,
+      orderMerchantReference: merchantReference,
+      status: 200,
+    })
+  }
+
+  app.get('/api/pesapal/ipn', handlePesapalIpn)
+  app.post('/api/pesapal/ipn', handlePesapalIpn)
 
   app.get('/api/chat/messages', authenticate, async (request, response) => {
     await database.query(

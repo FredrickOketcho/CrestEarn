@@ -55,6 +55,7 @@ class FakeDatabase {
     this.users = []
     this.investments = []
     this.walletEntries = []
+    this.paymentOrders = []
     this.lastInvestmentListUserId = null
     this.lastWalletUserId = null
     this.queries = []
@@ -68,6 +69,17 @@ class FakeDatabase {
         rowCount: authenticated ? 1 : 0,
         rows: authenticated ? [{ ...currentUser }] : [],
       }
+    }
+
+    if (sql.includes('FROM pesapal_payment_orders')) {
+      const rows = this.paymentOrders.filter(order => {
+        if (sql.includes('merchant_reference = $1 AND order_tracking_id = $2')) {
+          return order.merchant_reference === values[0]
+            && order.order_tracking_id === values[1]
+        }
+        return order.user_id === values[0] && order.idempotency_key === values[1]
+      })
+      return { rowCount: rows.length, rows: rows.map(order => ({ ...order })) }
     }
 
     if (sql.includes('FROM users') && sql.includes('WHERE phone = $1')) {
@@ -149,6 +161,102 @@ class FakeClient {
       return { rowCount: 1, rows: [] }
     }
 
+    if (sql.includes('INSERT INTO wallet_ledger')) {
+      const [id, userId, amountUgx, idempotencyKey] = values
+      const existing = this.database.walletEntries.find(
+        entry => entry.user_id === userId && entry.idempotency_key === idempotencyKey,
+      )
+      if (existing) return { rowCount: 0, rows: [] }
+      const entry = {
+        id,
+        user_id: userId,
+        transaction_type: 'deposit',
+        amount_ugx: String(amountUgx),
+        status: 'pending',
+        idempotency_key: idempotencyKey,
+        external_reference: null,
+        created_at: new Date('2026-01-01T00:00:00.000Z'),
+      }
+      this.database.walletEntries.push(entry)
+      return { rowCount: 1, rows: [{ ...entry }] }
+    }
+
+    if (sql.includes('INSERT INTO pesapal_payment_orders')) {
+      const [id, merchantReference, userId, walletEntryId, idempotencyKey, amountUgx] = values
+      const order = {
+        id,
+        merchant_reference: merchantReference,
+        order_tracking_id: null,
+        user_id: userId,
+        wallet_entry_id: walletEntryId,
+        idempotency_key: idempotencyKey,
+        amount_ugx: String(amountUgx),
+        status: 'pending',
+        confirmation_code: null,
+        payment_method: null,
+      }
+      this.database.paymentOrders.push(order)
+      return { rowCount: 1, rows: [{ ...order }] }
+    }
+
+    if (sql.includes('FROM pesapal_payment_orders') && sql.includes('WHERE user_id = $1')) {
+      const order = this.database.paymentOrders.find(
+        item => item.user_id === values[0] && item.idempotency_key === values[1],
+      )
+      return { rowCount: order ? 1 : 0, rows: order ? [{ ...order }] : [] }
+    }
+
+    if (sql.includes('FROM pesapal_payment_orders') && sql.includes('WHERE id = $1')) {
+      const order = this.database.paymentOrders.find(item => item.id === values[0])
+      return { rowCount: order ? 1 : 0, rows: order ? [{ ...order }] : [] }
+    }
+
+    if (sql.includes('UPDATE pesapal_payment_orders')) {
+      if (sql.includes('SET order_tracking_id')) {
+        const [trackingId, merchantReference] = values
+        const order = this.database.paymentOrders.find(
+          item => item.merchant_reference === merchantReference,
+        )
+        if (!order || (order.order_tracking_id && order.order_tracking_id !== trackingId)) {
+          return { rowCount: 0, rows: [] }
+        }
+        order.order_tracking_id = trackingId
+        return { rowCount: 1, rows: [{ id: order.id }] }
+      }
+      const order = this.database.paymentOrders.find(item => item.id === values[2] || item.id === values[0])
+      if (!order) return { rowCount: 0, rows: [] }
+      if (sql.includes("status = 'completed'")) {
+        const [confirmationCode, paymentMethod] = values
+        order.status = 'completed'
+        order.confirmation_code = confirmationCode
+        order.payment_method = paymentMethod
+      } else if (sql.includes("status = 'failed'")) {
+        order.status = 'failed'
+      } else if (sql.includes("status = 'reversed'")) {
+        order.status = 'reversed'
+      }
+      return { rowCount: 1, rows: [] }
+    }
+
+    if (sql.includes('UPDATE wallet_ledger')) {
+      let entry
+      if (sql.includes('external_reference = $1')) {
+        entry = this.database.walletEntries.find(item => item.id === values[1])
+        if (entry) {
+          entry.external_reference = values[0]
+          if (sql.includes("status = 'posted'")) entry.status = 'posted'
+        }
+      } else {
+        entry = this.database.walletEntries.find(item => item.id === values[0])
+        if (entry) {
+          if (sql.includes("status = 'posted'")) entry.status = 'posted'
+          else if (sql.includes("status = 'failed'")) entry.status = 'failed'
+          else if (sql.includes("status = 'reversed'")) entry.status = 'reversed'
+        }
+      }
+      return { rowCount: entry ? 1 : 0, rows: [] }
+    }
+
     if (sql.includes('FROM investments') && sql.includes('idempotency_key = $2')) {
       const [userId, idempotencyKey] = values
       const rows = this.database.investments.filter(
@@ -206,8 +314,8 @@ class FakeClient {
   release() {}
 }
 
-async function withServer(database, action) {
-  const server = createApp(database).listen(0, '127.0.0.1')
+async function withServer(database, action, paymentProvider, environment) {
+  const server = createApp(database, paymentProvider, environment).listen(0, '127.0.0.1')
   await once(server, 'listening')
   try {
     return await action(`http://127.0.0.1:${server.address().port}`)
@@ -409,4 +517,145 @@ test('wallet summary includes only the authenticated user and posted balance ent
     assert.equal(wallet.transactions[1].externalReference, 'MOMO-TEST-1')
     assert.equal(database.lastWalletUserId, currentUser.id)
   })
+})
+
+const pesapalEnvironment = {
+  PESAPAL_MODE: 'sandbox',
+  PESAPAL_IPN_ID: '00000000-0000-4000-8000-000000000002',
+  PESAPAL_CALLBACK_URL: 'https://crest-earn.vercel.app/?payment=return',
+}
+
+function createFakePesapal() {
+  const provider = {
+    submittedOrders: [],
+    paymentStatus: null,
+    assertConfigured() {},
+    async submitOrder(order) {
+      this.submittedOrders.push(order)
+      return {
+        merchant_reference: order.id,
+        order_tracking_id: '00000000-0000-4000-8000-000000000003',
+        redirect_url: 'https://cybqa.pesapal.com/pesapaliframe/PesapalIframe3/Index/',
+      }
+    },
+    async getTransactionStatus(orderTrackingId) {
+      return { ...this.paymentStatus, order_tracking_id: orderTrackingId }
+    },
+  }
+  return provider
+}
+
+test('recharge creates an authenticated pending order and reuses the idempotency key', async () => {
+  const database = new FakeDatabase()
+  const paymentProvider = createFakePesapal()
+  const idempotencyKey = '00000000-0000-4000-8000-000000000004'
+  await withServer(database, async baseUrl => {
+    const request = () => fetch(`${baseUrl}/api/recharge`, {
+      method: 'POST',
+      headers: authHeaders(database, {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': idempotencyKey,
+      }),
+      body: JSON.stringify({ amount: 12000, userId: 'another-user' }),
+    })
+
+    const firstResponse = await request()
+    assert.equal(firstResponse.status, 201)
+    const firstResult = await firstResponse.json()
+    assert.equal(firstResult.redirectUrl, 'https://cybqa.pesapal.com/pesapaliframe/PesapalIframe3/Index/')
+    assert.equal(paymentProvider.submittedOrders.length, 1)
+    assert.equal(paymentProvider.submittedOrders[0].amount, 12000)
+    assert.equal(paymentProvider.submittedOrders[0].billing_address.phone_number, '256700000001')
+    assert.equal(database.paymentOrders[0].user_id, currentUser.id)
+    assert.equal(database.walletEntries[0].user_id, currentUser.id)
+    assert.equal(database.walletEntries[0].status, 'pending')
+
+    const retryResponse = await request()
+    assert.equal(retryResponse.status, 200)
+    assert.equal(paymentProvider.submittedOrders.length, 2)
+    assert.equal(database.paymentOrders.length, 1)
+    assert.equal(database.walletEntries.length, 1)
+
+    const reusedKeyResponse = await fetch(`${baseUrl}/api/recharge`, {
+      method: 'POST',
+      headers: authHeaders(database, {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': idempotencyKey,
+      }),
+      body: JSON.stringify({ amount: 12001 }),
+    })
+    assert.equal(reusedKeyResponse.status, 409)
+  }, paymentProvider, pesapalEnvironment)
+})
+
+test('recharge enforces amount limits and requires authentication', async () => {
+  const database = new FakeDatabase()
+  const paymentProvider = createFakePesapal()
+  await withServer(database, async baseUrl => {
+    const unauthenticated = await fetch(`${baseUrl}/api/recharge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amount: 12000 }),
+    })
+    assert.equal(unauthenticated.status, 401)
+
+    for (const amount of [999, 2000001, 1000.5, '12000']) {
+      const response = await fetch(`${baseUrl}/api/recharge`, {
+        method: 'POST',
+        headers: authHeaders(database, {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': createSessionToken(),
+        }),
+        body: JSON.stringify({ amount }),
+      })
+      assert.equal(response.status, 400)
+    }
+    assert.equal(database.paymentOrders.length, 0)
+    assert.equal(paymentProvider.submittedOrders.length, 0)
+  }, paymentProvider, pesapalEnvironment)
+})
+
+test('Pesapal IPN verifies payment details before posting wallet credit and is idempotent', async () => {
+  const database = new FakeDatabase()
+  const paymentProvider = createFakePesapal()
+  await withServer(database, async baseUrl => {
+    const checkoutResponse = await fetch(`${baseUrl}/api/recharge`, {
+      method: 'POST',
+      headers: authHeaders(database, {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': '00000000-0000-4000-8000-000000000005',
+      }),
+      body: JSON.stringify({ amount: 15000 }),
+    })
+    assert.equal(checkoutResponse.status, 201)
+    const order = database.paymentOrders[0]
+    const notification = new URLSearchParams({
+      OrderTrackingId: order.order_tracking_id,
+      OrderMerchantReference: order.merchant_reference,
+      OrderNotificationType: 'IPNCHANGE',
+    })
+
+    paymentProvider.paymentStatus = {
+      merchant_reference: order.merchant_reference,
+      amount: 14999,
+      currency: 'UGX',
+      status_code: 1,
+      confirmation_code: 'PESAPAL-CONFIRM-1',
+      payment_method: 'Mobile Money',
+    }
+    const mismatchResponse = await fetch(`${baseUrl}/api/pesapal/ipn?${notification}`)
+    assert.equal(mismatchResponse.status, 409)
+    assert.equal(database.walletEntries[0].status, 'pending')
+
+    paymentProvider.paymentStatus.amount = 15000
+    const firstIpnResponse = await fetch(`${baseUrl}/api/pesapal/ipn?${notification}`)
+    assert.equal(firstIpnResponse.status, 200)
+    assert.equal((await firstIpnResponse.json()).status, 200)
+    assert.equal(database.walletEntries[0].status, 'posted')
+    assert.equal(order.status, 'completed')
+
+    const duplicateIpnResponse = await fetch(`${baseUrl}/api/pesapal/ipn?${notification}`)
+    assert.equal(duplicateIpnResponse.status, 200)
+    assert.equal(database.walletEntries.length, 1)
+  }, paymentProvider, pesapalEnvironment)
 })

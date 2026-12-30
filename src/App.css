@@ -2605,6 +2605,11 @@ button {
   outline: 2px solid rgba(29, 95, 145, 0.16);
 }
 
+.recharge-amount-hint {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
 .profile-dialog .profile-dialog-error,
 .profile-dialog .profile-dialog-success {
   margin: 8px 0;
