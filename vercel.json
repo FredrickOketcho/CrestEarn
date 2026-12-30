@@ -7,12 +7,6 @@
   "functions": {
     "api/[...path].js": {
       "maxDuration": 30
-    },
-    "api/recharge.js": {
-      "maxDuration": 30
-    },
-    "api/pesapal/ipn.js": {
-      "maxDuration": 30
     }
   }
 }
