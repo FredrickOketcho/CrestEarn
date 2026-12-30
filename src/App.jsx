@@ -17,12 +17,12 @@ import supportAvatar from './assets/crops/support-avatar.jpg'
 import tropicalHeaderImage from './assets/crops/tropical-header.jpg'
 
 const projectImages = {
-  cotton: vanillaImage,
-  sesame: arabicaCoffeeImage,
-  matooke: saffronImage,
-  'green-beans': organicDriedFruitsImage,
-  tobacco: macadamiaNutsImage,
-  chili: cocoaBeansImage,
+  cotton: cottonImage,
+  sesame: sesameImage,
+  matooke: matookeImage,
+  'green-beans': greenBeansImage,
+  tobacco: tobaccoImage,
+  chili: chiliImage,
   vanilla: vanillaImage,
   'arabica-coffee': arabicaCoffeeImage,
   'saffron-cardamom': saffronImage,
@@ -162,7 +162,6 @@ function App() {
   const [supportThreadMessages, setSupportThreadMessages] = useState([])
   const [supportReplyDraft, setSupportReplyDraft] = useState('')
   const [supportError, setSupportError] = useState('')
-  const [supportLoading, setSupportLoading] = useState(false)
   const [isSendingSupportReply, setIsSendingSupportReply] = useState(false)
   const [supportRevision, setSupportRevision] = useState(0)
   const [walletNotice, setWalletNotice] = useState('')
@@ -256,7 +255,7 @@ function App() {
   }, [isAuthenticated, activePage, investmentsRevision])
 
   useEffect(() => {
-    if (!isAuthenticated || activePage !== 'Wallet') return undefined
+    if (!isAuthenticated) return undefined
 
     let active = true
     fetch('/api/wallet')
@@ -282,7 +281,7 @@ function App() {
     return () => {
       active = false
     }
-  }, [isAuthenticated, activePage, walletRevision])
+  }, [isAuthenticated, walletRevision])
 
   useEffect(() => {
     if (!isAuthenticated) return undefined
@@ -865,12 +864,22 @@ function App() {
           </div>
 
           <div className="balance-row">
-            <strong className="balance-amount">0</strong>
+            <strong className="balance-amount">{BigInt(walletBalanceUgx).toLocaleString('en-US')}</strong>
             <div className="balance-actions">
-              <button className="recharge-button" onClick={() => setActivePage('Wallet')}>
+              <button className="recharge-button" onClick={() => {
+                setWalletLoading(true)
+                setWalletError('')
+                setWalletRevision(revision => revision + 1)
+                setActivePage('Wallet')
+              }}>
                 Recharge
               </button>
-              <button className="withdrawal-button" onClick={() => setActivePage('Wallet')}>
+              <button className="withdrawal-button" onClick={() => {
+                setWalletLoading(true)
+                setWalletError('')
+                setWalletRevision(revision => revision + 1)
+                setActivePage('Wallet')
+              }}>
                 Withdrawal
               </button>
             </div>
@@ -887,7 +896,7 @@ function App() {
             </div>
             <span className="announcement-new-label">NEW</span>
             <h2 id="announcement-title">Withdrawal service update</h2>
-            <p>Withdrawal requests are not available yet. We?ll post an announcement here when the service is ready.</p>
+            <p>Withdrawal requests are not available yet. We'll post an announcement here when the service is ready.</p>
             <button type="button" className="announcement-dismiss" onClick={() => setIsAnnouncementOpen(false)}>Got it</button>
           </section>
         </div>
@@ -900,8 +909,13 @@ function App() {
             <span>Available balance</span>
           </div>
           <div className="order-balance-row">
-            <strong>UGX 0</strong>
-            <button className="recharge-button" onClick={() => setActivePage('Wallet')}>
+            <strong>UGX {BigInt(walletBalanceUgx).toLocaleString('en-US')}</strong>
+            <button className="recharge-button" onClick={() => {
+              setWalletLoading(true)
+              setWalletError('')
+              setWalletRevision(revision => revision + 1)
+              setActivePage('Wallet')
+            }}>
               Withdrawal
             </button>
           </div>
@@ -1182,7 +1196,7 @@ function App() {
                 <span className="chat-support-mark" aria-hidden="true"><ProfileMenuIcon name="support" /></span>
                 <div>
                   <h1>CrestEarn Support</h1>
-                  <p>Send your concern and we?ll reply here.</p>
+                  <p>Send your concern and we'll reply here.</p>
                 </div>
               </header>
               {chatError && <p className="chat-error" role="alert">{chatError}</p>}
